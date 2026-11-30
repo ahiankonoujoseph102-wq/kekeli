@@ -27,7 +27,7 @@ class KekeliMail extends Mailable
      * @param  list<string>  $paragraphs
      * @param  array<string, string>  $details  label => value
      * @param  array{label: string, url: string}|null  $button
-     * @param  array{disk: string, path: string, name: string}|null  $file
+     * @param  array{disk: string, path: string, name: string, mime?: string}|null  $file
      */
     public function __construct(
         public string $subjectLine,
@@ -56,7 +56,7 @@ class KekeliMail extends Mailable
     /** @return list<Attachment> */
     public function attachments(): array
     {
-        return $this->file ? [Attachment::fromStorageDisk($this->file['disk'], $this->file['path'])->as($this->file['name'])->withMime('application/pdf')] : [];
+        return $this->file ? [Attachment::fromStorageDisk($this->file['disk'], $this->file['path'])->as($this->file['name'])->withMime($this->file['mime'] ?? 'application/pdf')] : [];
     }
 
     /**

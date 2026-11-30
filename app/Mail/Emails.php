@@ -8,6 +8,7 @@ use App\Models\Payment;
 use App\Models\Receipt;
 use App\Models\User;
 use App\Support\Contact;
+use App\Support\DatabaseBackup;
 use App\Support\Settings;
 use Carbon\CarbonInterface;
 
@@ -19,7 +20,7 @@ use Carbon\CarbonInterface;
 class Emails
 {
     /** Types that pass even when the ceiling of the day is reached. */
-    public const PRIORITY = ['login_code', 'password_reset', 'receipt', 'openai_ceiling'];
+    public const PRIORITY = ['login_code', 'password_reset', 'receipt', 'openai_ceiling', 'backup'];
 
     public const TYPES = [
         'login_code' => 'Login code',
@@ -31,7 +32,11 @@ class Emails
         'plan_ended' => 'Formula ended',
         'password_reset' => 'Password',
         'openai_ceiling' => 'OpenAI ceiling',
+        'backup' => 'Backup',
     ];
+
+    /** Pièce jointe la plus lourde envoyée par e-mail (au-delà, seulement le lien de téléchargement). */
+    public const BACKUP_ATTACHMENT_MAX = 8 * 1024 * 1024;
 
     public function __construct(private Settings $settings) {}
 
@@ -47,6 +52,49 @@ class Emails
         SendEmail::dispatch($log->id, $to, $mail);
 
         return $log;
+    }
+
+    /**
+     * La sauvegarde de Kekeli est faite : l'archive de la base en pièce jointe (si elle n'est pas trop lourde) et les
+     * liens de téléchargement des deux archives (réservés aux administrateurs), à chaque administrateur.
+     *
+     * @param  array{base: string, base_size: int, files: ?string, files_size: int, tables: array<string, int>, files_count: int, files_skipped: list<string>, date: string}  $backup
+     * @return list<EmailLog>
+     */
+    public function backup(array $backup): array
+    {
+        $rows = array_sum($backup['tables']);
+        $paragraphs = [
+            'La sauvegarde complète de Kekeli est prête : '.count($backup['tables']).' tables ('.$rows.' enregistrements) et '.$backup['files_count'].' fichiers.',
+            $backup['base_size'] <= self::BACKUP_ATTACHMENT_MAX
+                ? 'L’archive de la base est jointe à cet e-mail : gardez-la (par exemple dans Google Drive).'
+                : 'L’archive de la base est trop lourde pour un e-mail : téléchargez-la avec le bouton ci-dessous.',
+        ];
+        if ($backup['files']) {
+            $paragraphs[] = 'Archive des fichiers (photos, documents, vidéos) : '.route('admin.backups.download', ['name' => basename($backup['files'])]);
+        }
+        if ($backup['files_skipped'] !== []) {
+            $paragraphs[] = count($backup['files_skipped']).' fichiers trop lourds ne sont pas dans l’archive (leur liste est dans le manifeste).';
+        }
+        $paragraphs[] = 'Les liens demandent d’être connecté avec un compte administrateur de Kekeli. La remise en place sur un autre hébergement se fait avec la commande « php artisan kekeli:restaurer ».';
+
+        $file = $backup['base_size'] <= self::BACKUP_ATTACHMENT_MAX
+            ? ['disk' => DatabaseBackup::disk(), 'path' => $backup['base'], 'name' => basename($backup['base']), 'mime' => 'application/zip']
+            : null;
+
+        return array_map(fn (string $to) => $this->send('backup', $to, new KekeliMail(
+            subjectLine: 'Sauvegarde de Kekeli du '.self::date(now(), true),
+            title: 'Sauvegarde de Kekeli',
+            paragraphs: $paragraphs,
+            details: ['Base' => self::size($backup['base_size']), 'Fichiers' => $backup['files'] ? self::size($backup['files_size']) : 'aucun'],
+            button: ['label' => 'Télécharger la base', 'url' => route('admin.backups.download', ['name' => basename($backup['base'])])],
+            file: $file,
+        )), $this->adminAddresses());
+    }
+
+    private static function size(int $bytes): string
+    {
+        return $bytes >= 1048576 ? number_format($bytes / 1048576, 1, ',', ' ').' Mo' : max(1, (int) round($bytes / 1024)).' Ko';
     }
 
     public static function date(?CarbonInterface $date, bool $hour = false): string

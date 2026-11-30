@@ -24,7 +24,9 @@ use App\Http\Controllers\RunnerRepositoryController;
 use App\Http\Controllers\RunnerWakeController;
 use App\Http\Middleware\VerifyRunnerSignature;
 use App\Models\Project;
+use App\Support\DatabaseBackup;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Volt\Volt;
 
 // L'accueil : pour un visiteur, la grande question ; pour un client connecté, la page « Nouveau », avec la même barre de
@@ -105,6 +107,14 @@ Route::middleware(['auth', 'verified', 'can:admin'])->prefix('administration')->
     Volt::route('reglages', 'admin.settings')->name('admin.settings');
     Volt::route('paiements', 'admin.payments')->name('admin.payments');
     Route::get('paiements/{payment}/capture', [PaymentScreenshotController::class, 'show'])->name('admin.payments.screenshot');
+    // Sauvegardes de Kekeli (30 novembre 2026) : les archives de la base et des fichiers, pour les administrateurs seulement.
+    Route::get('sauvegardes/{name}', function (string $name) {
+        abort_unless(preg_match('/^kekeli-(base|fichiers)-\d{4}-\d{2}-\d{2}-\d{6}\.zip$/', $name) === 1, 404);
+        $path = DatabaseBackup::FOLDER.'/'.$name;
+        abort_unless(Storage::disk(DatabaseBackup::disk())->exists($path), 404);
+
+        return Storage::disk(DatabaseBackup::disk())->download($path, $name);
+    })->name('admin.backups.download');
 });
 
 // Événements de l'agent envoyés par le Runner, protégés par une signature.
